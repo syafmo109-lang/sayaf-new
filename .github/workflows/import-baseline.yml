@@ -1,0 +1,44 @@
+name: import-baseline
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import and verify
+        shell: bash
+        env:
+          ZIP: SAYAF_PHASE_1.6.2_FINAL_CANDIDATE.zip
+          SHA: 3fa0309ea1b2bc26cd91be55015879d9c84e3fea6a07fa3a49e93fc28050852a
+        run: |
+          set -euo pipefail
+          echo "$SHA  $ZIP" | sha256sum -c -
+          tmp=$(mktemp -d); out=$(mktemp -d)
+          cp "$ZIP" "$tmp/original.zip"
+          unzip -q "$tmp/original.zip" -d "$tmp/x"
+          src="$tmp/x/sayaf"
+          # workflow files cannot be written by the Actions token; they are replaced by hand
+          git rm -rq --ignore-unmatch -- . ':!.github/workflows'
+          rm -f "$ZIP"
+          (cd "$src" && tar --exclude=./.github/workflows -cf - .) | tar -xf -
+          (cd "$src" && find . -type f ! -path './.github/workflows/*' -print0 | sort -z) > "$out/files.list"
+          xargs -0 git add -f -- < "$out/files.list"
+          # every file in the archive must be in the git index with identical content
+          while IFS= read -r -d '' f; do
+            test "$(git rev-parse ":${f#./}")" = "$(git hash-object --no-filters "$src/$f")" || { echo "MISMATCH $f"; exit 1; }
+          done < "$out/files.list"
+          extra=$(comm -23 <(git ls-files | grep -v '^.github/workflows/' | sort) <(tr '\0' '\n' < "$out/files.list" | sed 's#^\./##' | sort))
+          test -z "$extra" || { echo "EXTRA FILES: $extra"; exit 1; }
+          (cd "$src" && xargs -0 sha256sum < "$out/files.list") > "$out/SHA256SUMS.txt"
+          { echo "archive sha256: $SHA"; echo "files: $(wc -l < "$out/SHA256SUMS.txt")"; echo "MATCH PASS"; git diff --cached --name-status --no-renames; } | tee "$out/import-report.txt"
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git commit -qm "Baseline SAYAF 1.6.2 (archive sha256 $SHA)"
+          git push
+          echo "REPORT=$out" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sayaf-import-report
+          path: ${{ env.REPORT }}
