@@ -1,0 +1,28 @@
+name: verify-new
+on: [push, workflow_dispatch]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: unzip -q SAYAF_PHASE_1.6.2_FINAL_CANDIDATE.zip -d new
+      - run: bash scripts/rc-verify.sh
+        working-directory: new/sayaf
+      - run: npm run test:postgres 2>&1 | tee reports/postgres.log
+        shell: bash
+        working-directory: new/sayaf
+        env: { PG_ADMIN_URL: 'postgres://postgres:postgres@localhost:5432' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sayaf-NEW-results
+          path: new/sayaf/reports
